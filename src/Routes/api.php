@@ -59,17 +59,31 @@ $app->group('/api/v1', function (RouteCollectorProxy $group) {
 });
 
 // Global 404 Error Handler
-$app->map(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'], '/{routes:.+}', function ($request, $response) {
+// The advertised endpoint list is read from the router itself, so it cannot
+// drift away from the routes that actually exist (the previous hard-coded
+// list pointed clients at paths such as /api/v1/steam/status, which was
+// never registered).
+$app->map(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'], '/{routes:.+}', function ($request, $response) use ($app) {
+    $availableEndpoints = [];
+
+    foreach ($app->getRouteCollector()->getRoutes() as $route) {
+        $pattern = $route->getPattern();
+
+        if ($pattern === '/{routes:.+}') {
+            continue; // the fallback route itself
+        }
+
+        foreach ($route->getMethods() as $method) {
+            $availableEndpoints[] = $method . ' ' . $pattern;
+        }
+    }
+
+    sort($availableEndpoints);
+
     $data = [
         'error' => 'Endpoint not found',
         'requested_path' => $request->getUri()->getPath(),
-        'available_endpoints' => [
-            'GET /' => 'API Info',
-            'GET /api/v1/docs' => 'API Documentation', 
-            'GET /api/v1/test' => 'API Test',
-            'GET /api/v1/steam/status' => 'Steam API Status',
-            'GET /api/v1/steam/apps' => 'Supported Steam Apps'
-        ],
+        'available_endpoints' => $availableEndpoints,
         'success' => false,
         'timestamp' => date('Y-m-d H:i:s')
     ];

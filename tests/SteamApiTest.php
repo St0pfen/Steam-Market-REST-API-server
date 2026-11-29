@@ -112,6 +112,54 @@ class SteamApiTest extends TestCase
         $this->assertArrayHasKey('available_endpoints', $data);
     }
 
+    /**
+     * Every endpoint advertised by the 404 fallback must really be routable.
+     *
+     * The list used to be hard-coded and drifted away from the router, so it
+     * pointed clients at paths such as /api/v1/steam/status that never
+     * existed. Parameterless routes are probed over HTTP here; routes with
+     * placeholders are only checked for shape, because probing them would
+     * trigger upstream Steam calls and make the suite depend on the network.
+     */
+    public function testNotFoundAdvertisesOnlyRoutableEndpoints(): void
+    {
+        $response = $this->client->get('/api/v1/nonexistent');
+        $this->assertSame(404, $response->getStatusCode());
+
+        $data = json_decode((string)$response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $endpoints = $data['available_endpoints'];
+
+        $this->assertIsArray($endpoints);
+        $this->assertNotEmpty($endpoints);
+
+        foreach ($endpoints as $endpoint) {
+            $this->assertMatchesRegularExpression(
+                '#^(GET|POST|PUT|PATCH|DELETE) /#',
+                (string)$endpoint,
+                'Advertised endpoint is not a "METHOD /path" string'
+            );
+        }
+
+        $this->assertContains('GET /api/v1/test', $endpoints);
+        $this->assertContains('GET /api/v1/steam/shop/status', $endpoints);
+        $this->assertNotContains('GET /api/v1/steam/status', $endpoints);
+
+        foreach ($endpoints as $endpoint) {
+            [$method, $path] = explode(' ', (string)$endpoint, 2);
+
+            if (str_contains($path, '{')) {
+                continue;
+            }
+            // Upstream-facing routes would need the real Steam API.
+            if (preg_match('#/(market|profile|inventory)/#', $path) === 1) {
+                continue;
+            }
+
+            $probe = $this->client->request($method, $path);
+            $this->assertNotSame(404, $probe->getStatusCode(), "{$endpoint} is advertised but not routed");
+        }
+    }
+
     public function testCorsPreflightHeaders(): void
     {
         $response = $this->client->request('OPTIONS', '/api/v1/test', [
