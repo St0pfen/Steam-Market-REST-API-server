@@ -85,8 +85,7 @@ class SocialServiceHelper
         
         // Steam profile URL patterns
         $patterns = [
-            '/steamcommunity\.com\/id\/([a-zA-Z0-9_-]+)\/?/',
-            '/steamcommunity\.com\/profiles\/([0-9]+)\/?/' // This should be handled differently
+            '/steamcommunity\.com\/id\/([a-zA-Z0-9_-]+)\/?/'
         ];
         
         foreach ($patterns as $pattern) {

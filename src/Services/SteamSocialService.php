@@ -91,9 +91,12 @@ class SteamSocialService
     public function resolveSteamId(string $identifier): ?string
     {
         try {
-            // If it's already a Steam64 ID (17 digits starting with 765)
-            if (preg_match('/^765\d{14}$/', $identifier)) {
-                return $identifier;
+            // Steam64 ID — bare, or embedded in a canonical /profiles/<id> URL.
+            // A numeric id is never a vanity name, so it must be returned as-is
+            // instead of being sent through ResolveVanityURL (which 404s it).
+            if (preg_match('#(?:^|/)profiles/(765\d{14})/?$#', $identifier, $matches)
+                || preg_match('/^(765\d{14})$/', $identifier, $matches)) {
+                return $matches[1];
             }
             
             // If it's a custom URL or profile URL, extract vanity name
