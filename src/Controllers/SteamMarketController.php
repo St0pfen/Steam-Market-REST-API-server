@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Services\SteamMarketService;
 use App\Services\LoggerService;
 use App\Helpers\ResponseHelper;
+use App\Helpers\RequestHelper;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -23,10 +24,10 @@ class SteamMarketController
     private ?LoggerService $logger = null;
     private SteamMarketService $steamMarketService;
 
-    public function __construct(?LoggerService $logger = null)
+    public function __construct(?LoggerService $logger = null, ?SteamMarketService $steamMarketService = null)
     {
         $this->logger = $logger ?? new LoggerService();
-        $this->steamMarketService = new SteamMarketService($this->logger);
+        $this->steamMarketService = $steamMarketService ?? new SteamMarketService($this->logger);
     }
 
     private function jsonError(Response $response, \Throwable $e): Response
@@ -62,6 +63,18 @@ class SteamMarketController
                 return ResponseHelper::jsonResponse($response, ['error' => 'Item name is required', 'success' => false], 400);
             }
             $data = $this->steamMarketService->getItemPrice($itemName, $appId);
+
+            if (($data['success'] ?? false) !== true) {
+                // Upstream outages are gateways' business; a missing price is not.
+                $statusCode = ($data['error_type'] ?? '') === 'upstream' ? 502 : 404;
+                return ResponseHelper::jsonResponse($response, [
+                    'error' => 'Item price not available',
+                    'item_name' => $itemName,
+                    'app_id' => $appId,
+                    'success' => false,
+                ], $statusCode);
+            }
+
             return ResponseHelper::jsonResponse($response, $data);
         } catch (\Throwable $e) {
             return $this->jsonError($response, $e);
@@ -85,12 +98,12 @@ class SteamMarketController
         try {
             $itemName = urldecode($args['itemName'] ?? '');
             $appId = (int)($request->getQueryParams()['app_id'] ?? 730);
-            $count = min((int)($request->getQueryParams()['count'] ?? 10), 50);
+            $count = RequestHelper::clampedInt($request, 'count', 10, 1, 50);
             if (empty($itemName)) {
                 return ResponseHelper::jsonResponse($response, ['error' => 'Search query parameter "itemName" is required', 'success' => false], 400);
             }
             $data = $this->steamMarketService->searchItems($itemName, $appId, $count);
-            $statusCode = $data['success'] ? 200 : 500;
+            $statusCode = ($data['success'] ?? false) ? 200 : (($data['error_type'] ?? '') === 'upstream' ? 502 : 500);
             return ResponseHelper::jsonResponse($response, $data, $statusCode);
         } catch (\Throwable $e) {
             return $this->jsonError($response, $e);
@@ -114,7 +127,7 @@ class SteamMarketController
         try {
             $appId = (int)($request->getQueryParams()['app_id'] ?? 730);
             $data = $this->steamMarketService->getPopularItems($appId);
-            $statusCode = $data['success'] ? 200 : 500;
+            $statusCode = ($data['success'] ?? false) ? 200 : (($data['error_type'] ?? '') === 'upstream' ? 502 : 500);
             return ResponseHelper::jsonResponse($response, $data, $statusCode);
         } catch (\Throwable $e) {
             return $this->jsonError($response, $e);
