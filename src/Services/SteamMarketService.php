@@ -46,19 +46,18 @@ class SteamMarketService
      * and sets up logging if provided.
      *
      * @param LoggerService|null $logger Optional logger for API call tracking
+     * @param SteamApi|null $steamApi Optional client, injected by tests
      */
-    public function __construct(?LoggerService $logger = null)
+    public function __construct(?LoggerService $logger = null, ?SteamApi $steamApi = null)
     {
         $this->logger = $logger;
         $this->imageHelper = new SteamImageHelper($logger);
-        
-        $apiKey = $_ENV['STEAM_API_KEY'] ?? null;
-        
-        if ($apiKey) {
-            $this->steamApi = new SteamApi($apiKey);
+
+        if ($steamApi !== null) {
+            $this->steamApi = $steamApi;
         } else {
-            // Without API key (limited functionality)
-            $this->steamApi = new SteamApi();
+            $apiKey = $_ENV['STEAM_API_KEY'] ?? null;
+            $this->steamApi = $apiKey ? new SteamApi($apiKey) : new SteamApi();
         }
     }
     
@@ -90,6 +89,21 @@ class SteamMarketService
             
             if ($response && isset($response['response'])) {
                 $data = $response['response'];
+
+                // Steam answers {"success":false} for unknown items and the client
+                // flattens that into an all-zero price payload.
+                if (!($data['lowest_price'] ?? 0) && !($data['median_price'] ?? 0) && !($data['volume'] ?? 0)) {
+                    $this->logger?->debug("No price data for: {$itemName}");
+                    return [
+                        'error' => 'No data received from Steam API',
+                        'error_type' => 'not_found',
+                        'item_name' => $itemName,
+                        'app_id' => $appId,
+                        'success' => false,
+                        'timestamp' => date('Y-m-d H:i:s')
+                    ];
+                }
+
                       // Since getItemPricing doesn't provide image URL, we try a search
             $imageUrl = $this->imageHelper->getItemImageFromMarket($itemName, $appId);
                 
@@ -108,6 +122,7 @@ class SteamMarketService
             } else {
                 $result = [
                     'error' => 'No data received from Steam API',
+                    'error_type' => 'not_found',
                     'item_name' => $itemName,
                     'app_id' => $appId,
                     'success' => false,
@@ -126,8 +141,10 @@ class SteamMarketService
             if ($this->logger) {
                 $this->logger->error("Error fetching item price: " . $e->getMessage());
             }
+            // Exception text stays server-side: it can carry upstream URLs.
             return [
-                'error' => $e->getMessage(),
+                'error' => 'Steam API request failed',
+                'error_type' => 'upstream',
                 'item_name' => $itemName,
                 'app_id' => $appId,
                 'success' => false,
@@ -158,12 +175,18 @@ class SteamMarketService
             $options = [
                 'query' => $query,
                 'start' => 0,
-                'count' => min($count, 100), // API limit
+                'count' => max(1, min($count, 100)), // API limit, no zero/negative
                 'search_descriptions' => false
             ];
             
             $response = $this->steamApi->detailed()->searchItems($appId, $options);
-            
+
+            // A failed upstream call comes back as `"response": false`
+            // (measured 2026-12-10: HTTP 404 from /market/search/render).
+            if (!is_array($response['response'] ?? null)) {
+                throw new \RuntimeException("Steam market search failed upstream for query: {$query}");
+            }
+
             $items = [];
             if ($response && isset($response['response']) && isset($response['response']['results'])) {
                 foreach ($response['response']['results'] as $item) {
@@ -202,7 +225,8 @@ class SteamMarketService
                 $this->logger->error("Error searching items: " . $e->getMessage());
             }
             return [
-                'error' => $e->getMessage(),
+                'error' => 'Steam API request failed',
+                'error_type' => 'upstream',
                 'query' => $query,
                 'app_id' => $appId,
                 'success' => false,
@@ -228,6 +252,9 @@ class SteamMarketService
                 'search_descriptions' => false
             ];
             $response = $this->steamApi->detailed()->searchItems($appId, $options);
+            if (!is_array($response['response'] ?? null)) {
+                throw new \RuntimeException("Steam market popular-items search failed upstream for app: {$appId}");
+            }
             $results = $response['response']['results'] ?? [];
             $popularItems = array_map(fn($item) => [
                 'name' => $item['name'] ?? 'Unknown',
@@ -248,7 +275,8 @@ class SteamMarketService
         } catch (\Exception $e) {
             $this->logger?->error("Error fetching popular items: " . $e->getMessage());
             return [
-                'error' => $e->getMessage(),
+                'error' => 'Steam API request failed',
+                'error_type' => 'upstream',
                 'app_id' => $appId,
                 'success' => false,
                 'timestamp' => date('Y-m-d H:i:s')

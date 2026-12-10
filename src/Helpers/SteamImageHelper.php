@@ -35,16 +35,17 @@ class SteamImageHelper
 
     /**
      * Constructor for SteamImageHelper
+     *
+     * @param LoggerService|null $logger Optional logger
+     * @param SteamApi|null $steamApi Optional client, injected by tests
      */
-    public function __construct(?LoggerService $logger = null)
+    public function __construct(?LoggerService $logger = null, ?SteamApi $steamApi = null)
     {
-        $apiKey = $_ENV['STEAM_API_KEY'] ?? null;
-
-        if ($apiKey) {
-            $this->steamApi = new SteamApi($apiKey);
+        if ($steamApi !== null) {
+            $this->steamApi = $steamApi;
         } else {
-            // Without API key (limited functionality)
-            $this->steamApi = new SteamApi();
+            $apiKey = $_ENV['STEAM_API_KEY'] ?? null;
+            $this->steamApi = $apiKey ? new SteamApi($apiKey) : new SteamApi();
         }
 
         $this->logger = $logger;
@@ -109,7 +110,7 @@ class SteamImageHelper
 
             return null;
         } catch (\Exception $e) {
-            $this->logger->log('warning', "Could not fetch item image from market: " . $e->getMessage());
+            $this->logger?->log('warning', "Could not fetch item image from market: " . $e->getMessage());
             return null;
         }
     }

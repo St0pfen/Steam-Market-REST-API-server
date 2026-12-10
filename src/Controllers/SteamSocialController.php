@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Services\SteamSocialService;
 use App\Services\LoggerService;
 use App\Helpers\ResponseHelper;
+use App\Helpers\RequestHelper;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -98,7 +99,7 @@ class SteamSocialController
     {
         try {
             $identifier = $args['identifier'] ?? '';
-            $count = min((int)($request->getQueryParams()['count'] ?? 10), 50);
+            $count = RequestHelper::clampedInt($request, 'count', 10, 1, 50);
             if (empty($identifier)) {
                 return ResponseHelper::jsonResponse($response, ['error' => 'Steam ID or profile identifier is required', 'success' => false], 400);
             }

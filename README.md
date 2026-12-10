@@ -344,5 +344,7 @@ curl "http://localhost:8000/api/v1/steam/profile/recent-games/76561198037867621"
   - Internal errors are only returned as HTTP 500 with `{ "success": false }` (no error details to the client).
   - All error details (message, trace) are logged internally via LoggerService and error_log.
 - All JSON responses are now generated via a shared static helper: `App\Helpers\ResponseHelper::jsonResponse()`.
+- Upstream Steam failures never echo exception text; market endpoints classify them as `error_type: not_found` (HTTP 404, e.g. unknown item) or `error_type: upstream` (HTTP 502, e.g. Steam unreachable).
+- The `count` query parameter is clamped to `1..50` by the controllers (`App\Helpers\RequestHelper::clampedInt()`), so zero or negative values never reach the Steam API.
 
 
