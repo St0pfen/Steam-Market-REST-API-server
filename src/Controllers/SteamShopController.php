@@ -30,11 +30,30 @@ class SteamShopController
      * Initializes the SteamShopService and optional logger.
      *
      * @param LoggerService|null $logger Optional logger for request logging
+     * @param SteamShopService|null $steamShopService Optional service, injected by tests
      */
-    public function __construct(?LoggerService $logger = null)
+    public function __construct(?LoggerService $logger = null, ?SteamShopService $steamShopService = null)
     {
         $this->logger = $logger ?? new LoggerService();
-        $this->steamShopService = new SteamShopService($this->logger);
+        $this->steamShopService = $steamShopService ?? new SteamShopService($this->logger);
+    }
+
+    /**
+     * Map a service result to an HTTP status: 200 on success, 502 for an
+     * upstream outage, 404 for a genuinely missing app.
+     *
+     * @param array<string, mixed> $data Service result
+     */
+    private function statusCodeFor(array $data): int
+    {
+        if (($data['success'] ?? false) === true) {
+            return 200;
+        }
+
+        return match ($data['error_type'] ?? '') {
+            'upstream' => 502,
+            default => 404,
+        };
     }
 
     private function jsonError(Response $response, \Throwable $e): Response
@@ -69,7 +88,7 @@ class SteamShopController
                 return ResponseHelper::jsonResponse($response, ['error' => 'App name is required', 'success' => false], 400);
             }
             $data = $this->steamShopService->findAppByName($appName);
-            return ResponseHelper::jsonResponse($response, $data);
+            return ResponseHelper::jsonResponse($response, $data, $this->statusCodeFor($data));
         } catch (\Throwable $e) {
             return $this->jsonError($response, $e);
         }
@@ -96,8 +115,7 @@ class SteamShopController
                 return ResponseHelper::jsonResponse($response, ['error' => 'Valid app ID is required', 'success' => false], 400);
             }
             $data = $this->steamShopService->getAppDetails($appId);
-            $statusCode = $data['success'] ? 200 : 404;
-            return ResponseHelper::jsonResponse($response, $data, $statusCode);
+            return ResponseHelper::jsonResponse($response, $data, $this->statusCodeFor($data));
         } catch (\Throwable $e) {
             return $this->jsonError($response, $e);
         }
