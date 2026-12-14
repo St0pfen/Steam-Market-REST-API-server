@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use SteamApi\SteamApi;
+use App\Helpers\SteamWebApiHelper;
 
 /**
  * SteamShopService
@@ -29,6 +30,16 @@ class SteamShopService
      * @var LoggerService|null
      */
     private ?LoggerService $logger;
+
+    /**
+     * Timeout in seconds for outgoing Store API requests
+     */
+    private int $timeout;
+
+    /**
+     * User agent sent with outgoing Store API requests
+     */
+    private string $userAgent;
     
     /**
      * SteamMarketService constructor
@@ -37,8 +48,10 @@ class SteamShopService
      * and sets up logging if provided.
      *
      * @param LoggerService|null $logger Optional logger for API call tracking
+     * @param SteamWebApiHelper|null $webApi Optional HTTP helper supplying the
+     *        timeout and user agent used for raw Store API calls
      */
-    public function __construct(?LoggerService $logger = null)
+    public function __construct(?LoggerService $logger = null, ?SteamWebApiHelper $webApi = null)
     {
         $apiKey = $_ENV['STEAM_API_KEY'] ?? null;
         
@@ -49,6 +62,36 @@ class SteamShopService
             $this->steamApi = new SteamApi();
         }
         $this->logger = $logger;
+        $webApi ??= new SteamWebApiHelper();
+        $this->timeout = $webApi->getTimeout();
+        $this->userAgent = $webApi->getUserAgent();
+    }
+
+    /**
+     * Fetch a URL over HTTP with an explicit timeout, user agent and
+     * suppressed warnings.
+     *
+     * A bare file_get_contents() falls back to default_socket_timeout and
+     * emits E_WARNING on failure, which — with display_errors enabled —
+     * prepends provider warnings to the JSON body and makes the response
+     * unparseable. This seam keeps transport failures a handled outcome and
+     * lets tests substitute the transport.
+     *
+     * @param string $url Absolute URL to fetch
+     * @return string|false Response body, or false on transport error
+     */
+    protected function httpGet(string $url): string|false
+    {
+        $context = stream_context_create([
+            'http' => [
+                'timeout' => $this->timeout,
+                'user_agent' => $this->userAgent,
+                'method' => 'GET',
+                'ignore_errors' => false,
+            ],
+        ]);
+
+        return @file_get_contents($url, false, $context);
     }
 
     
@@ -71,12 +114,41 @@ class SteamShopService
 
             // Use Steam Store API for app search
             $searchUrl = "https://store.steampowered.com/api/storesearch/?term=" . urlencode($appName) . "&l=english&cc=US";
-            
-            $response = file_get_contents($searchUrl);
+
+            $response = $this->httpGet($searchUrl);
+
+            if ($response === false) {
+                $this->logger?->warning('Steam Store search unreachable', ['url' => $searchUrl]);
+
+                return [
+                    'error' => 'Steam Store API unreachable',
+                    'error_type' => 'upstream',
+                    'apps' => [],
+                    'search_term' => $appName,
+                    'count' => 0,
+                    'success' => false,
+                    'timestamp' => date('Y-m-d H:i:s')
+                ];
+            }
+
             $data = json_decode($response, true);
-            
+
+            if (!is_array($data)) {
+                $this->logger?->warning('Steam Store search returned a non-JSON body', ['url' => $searchUrl]);
+
+                return [
+                    'error' => 'Steam Store API returned an invalid response',
+                    'error_type' => 'upstream',
+                    'apps' => [],
+                    'search_term' => $appName,
+                    'count' => 0,
+                    'success' => false,
+                    'timestamp' => date('Y-m-d H:i:s')
+                ];
+            }
+
             $apps = [];
-            if ($data && isset($data['items'])) {
+            if (isset($data['items'])) {
                 foreach ($data['items'] as $item) {
                     if ($item['type'] === 'app') {
                         $apps[] = [
@@ -103,7 +175,8 @@ class SteamShopService
                 $this->logger->log('error', "Error finding app by name: " . $e->getMessage());
             }
             return [
-                'error' => $e->getMessage(),
+                'error' => 'Steam Store request failed',
+                'error_type' => 'upstream',
                 'search_term' => $appName,
                 'success' => false,
                 'timestamp' => date('Y-m-d H:i:s')
@@ -131,11 +204,36 @@ class SteamShopService
 
             // Steam Store API for app details
             $detailsUrl = "https://store.steampowered.com/api/appdetails?appids={$appId}&l=english";
-            
-            $response = file_get_contents($detailsUrl);
+
+            $response = $this->httpGet($detailsUrl);
+
+            if ($response === false) {
+                $this->logger?->warning('Steam Store app details unreachable', ['url' => $detailsUrl, 'app_id' => $appId]);
+
+                return [
+                    'error' => 'Steam Store API unreachable',
+                    'error_type' => 'upstream',
+                    'app_id' => $appId,
+                    'success' => false,
+                    'timestamp' => date('Y-m-d H:i:s')
+                ];
+            }
+
             $data = json_decode($response, true);
+
+            if (!is_array($data)) {
+                $this->logger?->warning('Steam Store app details returned a non-JSON body', ['url' => $detailsUrl, 'app_id' => $appId]);
+
+                return [
+                    'error' => 'Steam Store API returned an invalid response',
+                    'error_type' => 'upstream',
+                    'app_id' => $appId,
+                    'success' => false,
+                    'timestamp' => date('Y-m-d H:i:s')
+                ];
+            }
             
-            if ($data && isset($data[$appId]) && $data[$appId]['success']) {
+            if (isset($data[$appId]) && $data[$appId]['success']) {
                 $appData = $data[$appId]['data'];
                 
                 return [
@@ -157,6 +255,7 @@ class SteamShopService
             
             return [
                 'error' => 'App not found or not available',
+                'error_type' => 'not_found',
                 'app_id' => $appId,
                 'success' => false,
                 'timestamp' => date('Y-m-d H:i:s')
@@ -167,7 +266,8 @@ class SteamShopService
                 $this->logger->log('error', "Error fetching app details: " . $e->getMessage());
             }
             return [
-                'error' => $e->getMessage(),
+                'error' => 'Steam Store request failed',
+                'error_type' => 'upstream',
                 'app_id' => $appId,
                 'success' => false,
                 'timestamp' => date('Y-m-d H:i:s')
