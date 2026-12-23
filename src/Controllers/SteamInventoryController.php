@@ -10,6 +10,7 @@ use App\Services\SteamMarketService;
 use App\Services\LoggerService;
 use App\Helpers\SteamWebApiHelper;
 use App\Helpers\ResponseHelper;
+use App\Helpers\RequestHelper;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -53,6 +54,36 @@ class SteamInventoryController
     }
 
     /**
+     * Resolve an app/context id from a route argument or the query string.
+     *
+     * @param Request $request The HTTP request
+     * @param string|null $routeValue Value taken from the route, if any
+     * @param string $queryKey Query parameter to fall back to
+     * @param int $default Fallback when neither source supplies a value
+     * @return int|null The resolved id, or null when a supplied value is not a
+     *                  positive integer
+     */
+    private function resolvePositiveId(Request $request, ?string $routeValue, string $queryKey, int $default): ?int
+    {
+        if ($routeValue !== null) {
+            return is_numeric($routeValue) && (int)$routeValue >= 1 ? (int)$routeValue : null;
+        }
+
+        return RequestHelper::positiveInt($request, $queryKey, $default);
+    }
+
+    /**
+     * 400 response for a present-but-invalid app_id / context_id.
+     */
+    private function idError(Response $response): Response
+    {
+        return ResponseHelper::jsonResponse($response, [
+            'error' => 'Parameters "app_id" and "context_id" must be positive integers',
+            'success' => false,
+        ], 400);
+    }
+
+    /**
      * Get Steam profile inventory.
      *
      * @param Request $request HTTP request
@@ -64,8 +95,11 @@ class SteamInventoryController
     {
         try {
             $identifier = $args['identifier'] ?? '';
-            $appId = isset($args['appId']) ? (int)$args['appId'] : (int)($request->getQueryParams()['app_id'] ?? 730);
-            $contextId = isset($args['contextId']) ? (int)$args['contextId'] : (int)($request->getQueryParams()['context_id'] ?? 2);
+            $appId = $this->resolvePositiveId($request, $args['appId'] ?? null, 'app_id', 730);
+            $contextId = $this->resolvePositiveId($request, $args['contextId'] ?? null, 'context_id', 2);
+            if ($appId === null || $contextId === null) {
+                return $this->idError($response);
+            }
             if (empty($identifier)) {
                 return ResponseHelper::jsonResponse($response, ['error' => 'Steam ID or profile identifier is required', 'success' => false], 400);
             }
@@ -95,9 +129,11 @@ class SteamInventoryController
     {
         try {
             $identifier = $args['identifier'] ?? '';
-            $appId = isset($request->getQueryParams()['app_id']) && (int)$request->getQueryParams()['app_id'] > 0
-                ? (int)$request->getQueryParams()['app_id'] : 730;
-            $contextId = isset($request->getQueryParams()['context_id']) ? (int)$request->getQueryParams()['context_id'] : 2;
+            $appId = $this->resolvePositiveId($request, null, 'app_id', 730);
+            $contextId = $this->resolvePositiveId($request, null, 'context_id', 2);
+            if ($appId === null || $contextId === null) {
+                return $this->idError($response);
+            }
             if (empty($identifier)) {
                 return ResponseHelper::jsonResponse($response, ['error' => 'Steam ID or profile identifier is required', 'success' => false], 400);
             }

@@ -346,5 +346,6 @@ curl "http://localhost:8000/api/v1/steam/profile/recent-games/76561198037867621"
 - All JSON responses are now generated via a shared static helper: `App\Helpers\ResponseHelper::jsonResponse()`.
 - Upstream Steam failures never echo exception text; market endpoints classify them as `error_type: not_found` (HTTP 404, e.g. unknown item) or `error_type: upstream` (HTTP 502, e.g. Steam unreachable).
 - The `count` query parameter is clamped to `1..50` by the controllers (`App\Helpers\RequestHelper::clampedInt()`), so zero or negative values never reach the Steam API.
+- The `app_id` and `context_id` parameters are validated as positive integers (`App\Helpers\RequestHelper::positiveInt()`); a present but zero, negative or non-numeric value is answered with HTTP 400 instead of being forwarded to Steam (absent values keep their 730 / 2 defaults).
 
 
