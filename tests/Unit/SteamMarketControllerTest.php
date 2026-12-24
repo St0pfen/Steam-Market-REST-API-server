@@ -157,4 +157,47 @@ class SteamMarketControllerTest extends TestCase
         $this->assertStringNotContainsString('steamcommunity.com', (string)$response->getBody());
         $this->assertFalse($this->payload($response)['success']);
     }
+
+    public function testNonPositiveAppIdIsRejectedBeforeTheServiceIsCalled(): void
+    {
+        $response = $this->controller->getItemPrice($this->request(['app_id' => '-1']), $this->response(), ['itemName' => 'Test%20Item']);
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertFalse($this->payload($response)['success']);
+        $this->assertSame([], $this->service->priceArgs, 'An invalid app_id must never reach the service');
+    }
+
+    public function testZeroAppIdIsRejectedInSearch(): void
+    {
+        $response = $this->controller->searchItems($this->request(['app_id' => '0']), $this->response(), ['itemName' => 'AK-47']);
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertSame([], $this->service->searchArgs);
+    }
+
+    public function testNonNumericAppIdIsRejectedInPopularItems(): void
+    {
+        $response = $this->controller->getPopularItems($this->request(['app_id' => 'abc']), $this->response());
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertSame([], $this->service->popularArgs);
+    }
+
+    public function testMissingAppIdStillDefaultsTo730(): void
+    {
+        $this->service->priceResult = ['item_name' => 'Test Item', 'success' => true];
+
+        $this->controller->getItemPrice($this->request(), $this->response(), ['itemName' => 'Test%20Item']);
+
+        $this->assertSame(730, $this->service->priceArgs[0]['app_id']);
+    }
+
+    public function testValidAppIdIsForwardedUnchanged(): void
+    {
+        $this->service->priceResult = ['item_name' => 'Test Item', 'success' => true];
+
+        $this->controller->getItemPrice($this->request(['app_id' => '570']), $this->response(), ['itemName' => 'Test%20Item']);
+
+        $this->assertSame(570, $this->service->priceArgs[0]['app_id']);
+    }
 }

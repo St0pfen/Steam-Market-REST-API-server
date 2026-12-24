@@ -36,4 +36,35 @@ class RequestHelper
 
         return max($min, min($value, $max));
     }
+
+    /**
+     * Read a query parameter that must be a positive integer (>= 1).
+     *
+     * Unlike clampedInt(), a present-but-invalid value is not silently
+     * corrected to the minimum: the caller gets null and can answer 400,
+     * so zero, negative or non-numeric `app_id`/`context_id` input is not
+     * forwarded to the Steam API (issue #34).
+     *
+     * @param Request $request The HTTP request
+     * @param string $key Query parameter name
+     * @param int $default Value used when the parameter is absent
+     * @return int|null The parsed value, the default when absent, or null when
+     *                  the parameter is present but not a positive integer
+     */
+    public static function positiveInt(Request $request, string $key, int $default): ?int
+    {
+        $params = $request->getQueryParams();
+        if (!array_key_exists($key, $params)) {
+            return $default;
+        }
+
+        $raw = $params[$key];
+        if (!is_numeric($raw)) {
+            return null;
+        }
+
+        $value = (int)$raw;
+
+        return $value >= 1 ? $value : null;
+    }
 }

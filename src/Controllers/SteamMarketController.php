@@ -42,6 +42,17 @@ class SteamMarketController
     }
 
     /**
+     * 400 response for a present-but-invalid `app_id` query parameter.
+     */
+    private function appIdError(Response $response): Response
+    {
+        return ResponseHelper::jsonResponse($response, [
+            'error' => 'Query parameter "app_id" must be a positive integer',
+            'success' => false,
+        ], 400);
+    }
+
+    /**
      * Get Steam Market item price
      * 
      * Retrieves pricing information for a specific Steam Market item
@@ -58,7 +69,10 @@ class SteamMarketController
     {
         try {
             $itemName = urldecode($args['itemName'] ?? '');
-            $appId = (int)($request->getQueryParams()['app_id'] ?? 730);
+            $appId = RequestHelper::positiveInt($request, 'app_id', 730);
+            if ($appId === null) {
+                return $this->appIdError($response);
+            }
             if (empty($itemName)) {
                 return ResponseHelper::jsonResponse($response, ['error' => 'Item name is required', 'success' => false], 400);
             }
@@ -97,7 +111,10 @@ class SteamMarketController
     {
         try {
             $itemName = urldecode($args['itemName'] ?? '');
-            $appId = (int)($request->getQueryParams()['app_id'] ?? 730);
+            $appId = RequestHelper::positiveInt($request, 'app_id', 730);
+            if ($appId === null) {
+                return $this->appIdError($response);
+            }
             $count = RequestHelper::clampedInt($request, 'count', 10, 1, 50);
             if (empty($itemName)) {
                 return ResponseHelper::jsonResponse($response, ['error' => 'Search query parameter "itemName" is required', 'success' => false], 400);
@@ -125,7 +142,10 @@ class SteamMarketController
     public function getPopularItems(Request $request, Response $response): Response
     {
         try {
-            $appId = (int)($request->getQueryParams()['app_id'] ?? 730);
+            $appId = RequestHelper::positiveInt($request, 'app_id', 730);
+            if ($appId === null) {
+                return $this->appIdError($response);
+            }
             $data = $this->steamMarketService->getPopularItems($appId);
             $statusCode = ($data['success'] ?? false) ? 200 : (($data['error_type'] ?? '') === 'upstream' ? 502 : 500);
             return ResponseHelper::jsonResponse($response, $data, $statusCode);
